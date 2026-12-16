@@ -1,6 +1,9 @@
 """IQ sources. Each has read() -> complex64 block (about 0.1 s) or None at the end, and close()."""
+import shlex
 import socket
 import struct
+import subprocess
+import threading
 import time
 
 import numpy as np
@@ -115,3 +118,48 @@ class FileSource:
 
     def close(self):
         self.f.close()
+
+
+class HackrfSource:
+    """HackRF One receive through the `hackrf_transfer` tool (from the HackRF release or PothosSDR; it must be on the PATH or given as `exe`).
+
+    `hackrf_transfer -r -` writes signed 8-bit I/Q to stdout, so no extra Python libraries are needed. The tuner is set to the IF of the downlink
+    centre, like for the RTL-SDR. The HackRF's own 20 ppm crystal is removed by the beacon lock. The LNB needs its own supply (13 V/18 V):
+    the HackRF's antenna port power is 3.3 V and is only for small active antennas (`antenna_power`)."""
+
+    def __init__(self, cfg: Config, exe="hackrf_transfer", lna_db=24, vga_db=20, amp=False, antenna_power=False, serial=None, chunk_s=0.1):
+        self.cfg = cfg
+        cmd = shlex.split(exe) if isinstance(exe, str) else list(exe)
+        cmd += ["-r", "-", "-f", str(int(round(cfg.tuner_hz))), "-s", str(int(cfg.sample_rate)),
+                "-l", str(int(lna_db)), "-g", str(int(vga_db)), "-a", "1" if amp else "0"]
+        if antenna_power:
+            cmd += ["-p", "1"]
+        if serial:
+            cmd += ["-d", serial]
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        self.err_tail = []
+        threading.Thread(target=self._drain_stderr, daemon=True).start()
+        self.n = int(chunk_s * cfg.sample_rate)
+
+    def _drain_stderr(self):
+        for line in iter(self.proc.stderr.readline, b""):
+            self.err_tail = (self.err_tail + [line.decode(errors="replace").strip()])[-5:]
+
+    def read(self):
+        need, buf = 2 * self.n, bytearray()
+        while len(buf) < need:
+            part = self.proc.stdout.read(need - len(buf))
+            if not part:
+                time.sleep(0.05)                      # let the stderr reader catch the reason
+                raise OSError("hackrf_transfer stopped: " + " | ".join(self.err_tail or ["no message"]))
+            buf += part
+        a = np.frombuffer(bytes(buf), dtype=np.int8).astype(np.float32) / 128.0
+        return (a[0::2] + 1j * a[1::2]).astype(np.complex64)
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()

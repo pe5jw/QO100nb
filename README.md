@@ -41,6 +41,18 @@ stronger than assumed. Treat them as a design check, not a performance claim.
   LNB power inserter, a dish pointing at 25.9 E. The RTL-SDR's own bias tee (4.5 V) does **not** power an LNB.
 * Nothing is calibrated to be absolute: with the lock the frequency is as good as the beacons.
 
+### Receivers
+
+| Source | How | Status |
+|---|---|---|
+| RTL-SDR | via `rtl_tcp` | tested against a mock server only |
+| HackRF One | via `hackrf_transfer` (HackRF release or PothosSDR, on the PATH) | tested against a mock tool only; set LNA/VGA in the console, amp off |
+| MiniTiouner (Express) | not possible as an IQ source | see below |
+
+The MiniTiouner is a DVB-S/S2 receiver: it hands over a demodulated transport stream, not IQ samples, so the beacon lock and an SSB demodulator
+cannot run on it. It stays useful for the wideband transponder (C3CAST). I could not confirm this from a source, so if your MiniTiouner software
+offers raw IQ or an FFT output, tell me and it can become a source.
+
 ## Install and run (Windows 10/11)
 
 1. Install Python 3.10 or newer (python.org, tick *Add to PATH*) and the RTL-SDR drivers (Zadig, WinUSB) plus the `rtl_tcp.exe` from the RTL-SDR package.

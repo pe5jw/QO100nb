@@ -34,6 +34,14 @@ corrected stream is `uplink error + nothing else`. That is the measurement.
 * **Safety:** never transmit outside 2400.050 to 2400.300 MHz by default; the loop's total trim is limited (for example ±3 kHz) and the
   transmission stops if the measured error runs away.
 
+## Alternative transmitter: HackRF One
+
+A HackRF can transmit at 2400 MHz (`hackrf_transfer -t -` reads signed 8-bit I/Q on stdin). Here the SSB/CW signal is made on the host, so the frequency trim is
+simply the NCO of the baseband signal: sample-accurate, no thermal model needed, no record format. The same loop applies (own downlink signal in the
+beacon-corrected stream, slow PI). Limits: the HackRF is **half-duplex**, so the beacon-locked receiver must be a second device (RTL-SDR or another
+HackRF); its output is milliwatts at best and needs a filter and a PA like the ESP32; its crystal is 20 ppm (about 48 kHz at 2.4 GHz), which the loop removes.
+The ESP32 stays the cheap, standalone option; the HackRF is the quick way to get a working loop first.
+
 ## Things to measure first (not known yet)
 
 * Spurs and harmonics of the ESP32-S3 transmitter. The crystal's 60th harmonic is **exactly 2400.000 MHz**, right at the lower edge of the

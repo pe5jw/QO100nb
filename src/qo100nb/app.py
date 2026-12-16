@@ -8,7 +8,7 @@ from flask import Flask, Response, jsonify, request
 
 from .engine import Engine
 from .plan import Config
-from .source import PacedSim, RtlTcpSource
+from .source import HackrfSource, PacedSim, RtlTcpSource
 
 app = Flask(__name__)
 cfg = Config()
@@ -59,9 +59,13 @@ def source():
         if d.get("type") == "rtl_tcp":
             src = RtlTcpSource(c, d.get("host", "127.0.0.1"), int(d.get("port", 1234)), gain_db=d.get("gain"))
             engine.start(src, f"rtl_tcp {d.get('host')}:{d.get('port')}")
+        elif d.get("type") == "hackrf":
+            src = HackrfSource(c, exe=d.get("exe") or "hackrf_transfer", lna_db=d.get("lna") or 24, vga_db=d.get("vga") or 20,
+                               amp=bool(d.get("amp")))
+            engine.start(src, "HackRF")
         else:
             engine.start(PacedSim(c), "simulator")
-    except OSError as e:
+    except (OSError, ValueError) as e:
         engine.error = f"cannot start the source: {e}"
         return jsonify(error=engine.error), 502
     return jsonify(ok=True)
