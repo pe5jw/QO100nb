@@ -29,7 +29,7 @@ def test_pluto_source_settings_and_scaling(monkeypatch):
     x = src.read()
     s = src.sdr
     assert rec["uri"] == "ip:10.0.0.5"
-    assert s.sample_rate == 2_400_000 and s.rx_lo == 739_750_000 and s.gain_control_mode_chan0 == "manual" and s.rx_hardwaregain_chan0 == 25
+    assert s.sample_rate == 2_400_000 and s.rx_lo == 739_750_000 and s.gain_control_mode_chan0 == "manual" and s.rx_hardwaregain_chan0 == 25 and s.tx_hardwaregain_chan0 == -89.75
     assert x.dtype == np.complex64 and x.shape == (240000,) and abs(x[0] - (0.5 + 0.25j)) < 1e-6
     src.close()
     assert rec["closed"]

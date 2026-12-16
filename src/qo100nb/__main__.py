@@ -29,6 +29,11 @@ def main():
     u.add_argument("--port", type=int, default=8100)
     u.add_argument("--no-browser", action="store_true")
     u.add_argument("--sim", action="store_true", help="start with the built-in simulator")
+    u.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this computer only)")
+    u.add_argument("--tx-min", type=float, default=2400.050, help="lowest MHz the transmitted signal may reach")
+    u.add_argument("--tx-max", type=float, default=2400.300, help="highest MHz the transmitted signal may reach")
+    u.add_argument("--tx-max-gain", type=float, default=-10.0, help="ceiling for the Pluto TX gain in dB (0 = full output, lower = less)")
+    u.add_argument("--allow-remote-tx", action="store_true", help="allow transmitter control from other computers (off by default)")
     t = sub.add_parser("locktest", help="run the beacon lock on the simulator and print the residual error")
     t.add_argument("--seconds", type=float, default=90)
     t.add_argument("--settle", type=float, default=20)
@@ -41,7 +46,10 @@ def main():
         locktest(a)
     else:
         from . import app
-        app.main(port=getattr(a, "port", 8100), open_browser=not getattr(a, "no_browser", False), start_sim=getattr(a, "sim", False))
+        from .tx import TxLimits
+        lim = TxLimits(min_hz=a.tx_min * 1e6, max_hz=a.tx_max * 1e6, max_gain_db=a.tx_max_gain) if a.cmd == "ui" else None
+        app.main(host=getattr(a, "host", "127.0.0.1"), port=getattr(a, "port", 8100), open_browser=not getattr(a, "no_browser", False),
+                 start_sim=getattr(a, "sim", False), tx_limits=lim, allow_remote_tx=getattr(a, "allow_remote_tx", False))
 
 
 if __name__ == "__main__":

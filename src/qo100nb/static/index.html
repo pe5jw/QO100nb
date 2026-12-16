@@ -29,6 +29,11 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 0}dt{co
     <canvas id="wf" height="220" style="margin-top:6px"></canvas>
     <div class="dim" style="margin-top:6px">Click in the spectrum to tune. Vertical lines: nominal beacon positions. The picture is the <b>corrected</b> stream, so signals stay put while the LNB drifts.</div>
   </div>
+  <div class="card" style="margin-top:12px"><b>Band monitor</b> <span class="dim" id="monnote"></span>
+    <table id="montbl" style="width:100%;border-collapse:collapse;margin-top:6px;font-variant-numeric:tabular-nums"><thead><tr class="dim"><td>Frequency (MHz)</td><td>Width</td><td>Level</td><td>Type</td><td>Uplink (MHz)</td></tr></thead><tbody></tbody></table>
+    <div class="dim" style="margin-top:8px">Free slots (3 kHz or more, with a guard) - click to tune there and, when there is a transmitter, to use it:</div>
+    <div class="row" id="slots"></div>
+  </div>
 </div>
 <div>
   <div class="card"><b>Beacon lock</b>
@@ -37,6 +42,15 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 0}dt{co
     <canvas id="hist" height="110" style="margin-top:8px"></canvas>
     <div class="row"><button id="lockbtn">Lock: on</button><button id="relock">Search again</button></div>
     <div class="row"><input id="moff" value="0" size="8"><span class="dim">Hz fixed offset (used when the lock is off)</span></div>
+  </div>
+  <div class="card" id="txcard" style="margin-top:12px;display:none"><b>Transmit (ADALM-Pluto)</b> <span id="txbadge" class="badge OFF">off</span>
+    <div class="dim" style="margin-top:4px">Needs a power amplifier, a band-pass filter and your licence. The beacon lock must be LOCKED on two beacons. Your downlink must not be stronger than the beacons.</div>
+    <div class="row"><label><input type="checkbox" id="txarm"> Arm (switches itself off after 10 min)</label></div>
+    <div class="row"><input id="txdial" value="2400.150" size="10"><span class="dim">MHz uplink dial</span><button id="txfollow" title="uplink = tuned downlink - 8089.5 MHz">= RX</button></div>
+    <div class="row"><select id="txmode"><option value="tune">Tune tone (1 kHz)</option><option value="twotone">Two-tone test</option><option value="mic">Microphone</option></select></div>
+    <div class="row"><input id="txgain" type="number" step="1" value="-60" style="width:70px"><span class="dim" id="txgainlim">dB gain</span></div>
+    <div class="row"><button id="txptt" style="min-width:120px">PTT</button><span class="dim" id="txmsg"></span></div>
+    <dl><dt>Downlink dial</dt><dd id="txdown">-</dd><dt>Crystal (from beacons)</dt><dd id="txppm">-</dd><dt>LO</dt><dd id="txlo">-</dd><dt>Trim (own tone)</dt><dd id="txtrim">-</dd><dt>Own tone error</dt><dd id="txerr">-</dd><dt>Own vs beacon</dt><dd id="txrel">-</dd><dt>On air</dt><dd id="txel">-</dd></dl>
   </div>
   <div class="card" style="margin-top:12px"><b>Band</b>
     <div class="row"><select id="preset"></select></div>
@@ -78,12 +92,14 @@ function applyPreset(k){const p=S.presets[k];curNames=p.beacons.map(x=>x.name);$
  const b=p.beacons;$('b1').value=b[0]?b[0].mhz:'';$('k1').value=b[0]?b[0].kind:'cw';$('b2').value=b[1]?b[1].mhz:'';$('k2').value=b[1]?b[1].kind:'bpsk'}
 $('go').onclick=()=>post('/api/source',{type:$('stype').value,host:$('host').value,uri:$('stype').value==='pluto'?'ip:'+($('host').value==='127.0.0.1'?'192.168.2.1':$('host').value):undefined,port:+$('port').value,center_mhz:+$('cen').value,lnb_lo_mhz:+$('lo').value,span_khz:+$('span').value,beacons:[{name:curNames[0]||'beacon 1',mhz:+$('b1').value||0,kind:$('k1').value},{name:curNames[1]||'beacon 2',mhz:+$('b2').value||0,kind:$('k2').value}].filter(b=>b.mhz),gain:$('gain').value===''?null:+$('gain').value,lna:+$('lna').value,vga:+$('vga').value,amp:$('amp').checked});
 $('audio').onclick=()=>{if(audio){audio.pause();audio=null;$('audio').textContent='Audio on';return}audio=new Audio('/audio.wav?'+Date.now());audio.play();$('audio').textContent='Audio off'};
-async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return r.json()}
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-QO100':'1'},body:JSON.stringify(b)});return r.json()}
 function drawSpec(){const c=spec,g=c.getContext('2d'),W=c.width,H=c.height;g.clearRect(0,0,W,H);if(!S||!S.spectrum)return;
  const d=S.spectrum,n=d.length;g.strokeStyle='#5aa9ff';g.lineWidth=1.2*devicePixelRatio;g.beginPath();
  d.forEach((v,i)=>{const x=i/(n-1)*W,y=H-(Math.max(0,Math.min(50,v))/50)*H;i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
  const fx=f=>((f-(S.center_hz-S.span_hz))/(2*S.span_hz))*W;g.font=`${11*devicePixelRatio}px system-ui`;
  for(const b of S.beacons){g.strokeStyle='#e8b33988';g.beginPath();g.moveTo(fx(b.freq_hz),0);g.lineTo(fx(b.freq_hz),H);g.stroke();g.fillStyle='#e8b339';g.fillText(b.name,fx(b.freq_hz)+4,12*devicePixelRatio)}
+ if(S.monitor){for(const m of S.monitor.signals){g.fillStyle=m.own?'#ef5b5b55':(m.beacon?'#e8b33933':'#5aa9ff33');g.fillRect(fx(m.lo_hz),0,Math.max(2,fx(m.hi_hz)-fx(m.lo_hz)),H)}
+  g.fillStyle='#3ecf8e';for(const m of S.monitor.slots)g.fillRect(fx(m.start_hz),H-5*devicePixelRatio,Math.max(2,fx(m.start_hz+m.width_hz)-fx(m.start_hz)),5*devicePixelRatio)}
  g.strokeStyle='#3ecf8e';g.beginPath();g.moveTo(fx(S.tune_hz),0);g.lineTo(fx(S.tune_hz),H);g.stroke();
  g.fillStyle='#8793a3';for(let k=-3;k<=3;k++){const f=S.center_hz+k*100e3;g.fillText((f/1e6).toFixed(1),fx(f)+3,H-4)}
  // waterfall
@@ -98,5 +114,45 @@ function ui(){if(!S)return;fillPresets();$('lockbtn').textContent='Lock: '+(S.lo
  $('rms').textContent=L.rms_resid_hz==null?'-':L.rms_resid_hz.toFixed(1)+' Hz';
  const n=S.beacons.map(b=>b.name);$('b1n').textContent=n[0]||'beacon 1';$('b2n').textContent=n[1]||'beacon 2';
  $('sb1').textContent=n[0]?(L.snr_db[n[0]]??'-')+' dB':'-';$('sb2').textContent=n[1]?(L.snr_db[n[1]]??'-')+' dB':'-';$('cpu').textContent=Math.round(S.cpu*100)+' %';$('err').textContent=S.error||''}
-async function tick(){try{S=await (await fetch('/api/state')).json();ui();drawSpec();drawHist()}catch(e){}setTimeout(tick,250)}tick();
+
+function monui(){if(!S||!S.monitor)return;const M=S.monitor,tb=document.querySelector('#montbl tbody');tb.innerHTML='';
+ $('monnote').textContent=M.floor_db==null?'':'noise floor '+M.floor_db+' dB (relative)';
+ for(const m of M.signals){const tr=document.createElement('tr');tr.style.cursor='pointer';tr.style.color=m.own?'var(--bad)':(m.beacon?'var(--warn)':'');
+  const up=S.monitor.window&&m.f_hz>=10489.5e6&&m.f_hz<=10490e6?((m.lo_hz-8089.5e6)/1e6).toFixed(4):'';
+  tr.innerHTML=`<td>${(m.f_hz/1e6).toFixed(4)}</td><td>${Math.round(m.bw_hz)} Hz</td><td>${m.peak_db} dB</td><td>${m.beacon||m.kind}${m.own?' (you)':''}${m.age_s>1?' · '+Math.round(m.age_s)+' s ago':''}</td><td>${up}</td>`;
+  tr.onclick=()=>post('/api/tune',{freq_hz:Math.round(m.kind==='ssb'?m.lo_hz-300:m.f_hz),mode:m.kind==='ssb'?'usb':'cw'});tb.appendChild(tr)}
+ const sl=$('slots');sl.innerHTML='';
+ for(const s of M.slots){const b=document.createElement('button');b.textContent=(s.dial_hz/1e6).toFixed(4)+' · '+(s.width_hz/1e3).toFixed(1)+' kHz';
+  b.onclick=()=>{post('/api/tune',{freq_hz:Math.round(s.dial_hz),mode:'usb'});if(S.tx&&s.uplink_hz){$('txdial').value=(s.uplink_hz/1e6).toFixed(4);txcall('/api/tx/config',{dial_mhz:+$('txdial').value})}};sl.appendChild(b)}
+ if(!M.slots.length)sl.innerHTML='<span class="dim">none found</span>'}
+async function txcall(u,b){const r=await post(u,b);$('txmsg').textContent=r.error||'';return r}
+$('txarm').onchange=()=>txcall('/api/tx/arm',{on:$('txarm').checked});
+$('txdial').onchange=()=>txcall('/api/tx/config',{dial_mhz:+$('txdial').value});
+$('txmode').onchange=()=>txcall('/api/tx/config',{mode:$('txmode').value});
+$('txgain').onchange=()=>txcall('/api/tx/config',{gain_db:+$('txgain').value});
+$('txfollow').onclick=()=>{if(!S)return;$('txdial').value=((S.tune_hz-8089.5e6)/1e6).toFixed(4);txcall('/api/tx/config',{dial_mhz:+$('txdial').value})};
+$('txptt').onclick=async()=>{const on=!(S&&S.tx&&S.tx.keyed);
+ if(on&&$('txmode').value==='mic'){try{await micStart()}catch(e){$('txmsg').textContent='microphone: '+e.message;return}}
+ const r=await txcall('/api/tx/ptt',{on});if(!on||r.error)micStop()};
+let mic=null;
+async function micStart(){if(mic)return;const ctx=new AudioContext({sampleRate:48000});
+ const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+ const src='class P extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor("mic",P)';
+ await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src],{type:'application/javascript'})));
+ const node=new AudioWorkletNode(ctx,'mic');ctx.createMediaStreamSource(stream).connect(node);let acc=[],n=0;
+ node.port.onmessage=e=>{let a=e.data;if(ctx.sampleRate!==48000){const r=ctx.sampleRate/48000,m=Math.floor(a.length/r),o=new Float32Array(m);for(let i=0;i<m;i++)o[i]=a[Math.min(a.length-1,Math.floor(i*r))];a=o}
+  acc.push(a);n+=a.length;if(n>=1920){const pcm=new Int16Array(n);let k=0;for(const b of acc)for(let i=0;i<b.length;i++)pcm[k++]=Math.max(-1,Math.min(1,b[i]))*32767;acc=[];n=0;
+   fetch('/api/tx/audio',{method:'POST',headers:{'X-QO100':'1'},body:pcm.buffer}).catch(()=>{})}};
+ mic={ctx,stream}}
+function micStop(){if(!mic)return;mic.stream.getTracks().forEach(t=>t.stop());mic.ctx.close();mic=null}
+function txui(){const T=S&&S.tx;$('txcard').style.display=T?'':'none';if(!T)return;
+ const on=T.keyed;$('txbadge').textContent=on?'ON AIR':(T.armed?'armed':'off');$('txbadge').className='badge '+(on?'ACQUIRING':(T.armed?'LOCKED':'OFF'));
+ if(document.activeElement!==$('txarm'))$('txarm').checked=T.armed;$('txptt').textContent=on?'Release':'PTT';$('txptt').style.background=on?'#7a1f1f':'';
+ if(document.activeElement!==$('txgain')){$('txgain').max=T.limits.max_gain_db;$('txgain').min=T.limits.min_gain_db}
+ $('txgainlim').textContent='dB gain (ceiling '+T.limits.max_gain_db+')';if(!on&&T.msg&&!$('txmsg').textContent)$('txmsg').textContent=T.msg;
+ $('txdown').textContent=(T.down_hz/1e6).toFixed(4)+' MHz';$('txppm').textContent=T.scale_ppm.toFixed(2)+' ppm';$('txlo').textContent=(T.lo_hz/1e6).toFixed(4)+' MHz';
+ $('txtrim').textContent=T.trim_hz.toFixed(0)+' Hz';$('txerr').textContent=T.meas?T.meas.err_hz+' Hz ('+T.meas.snr_db+' dB)':'-';
+ const r=S.monitor&&S.monitor.own_vs_beacon_db;$('txrel').textContent=r==null?'-':(r>0?'+':'')+r+' dB';$('txrel').style.color=r!=null&&r>0?'var(--bad)':'';
+ $('txel').textContent=on?T.elapsed_s+' s':'-'}
+async function tick(){try{S=await (await fetch('/api/state')).json();ui();drawSpec();drawHist();monui();txui()}catch(e){}setTimeout(tick,250)}tick();
 </script></body></html>

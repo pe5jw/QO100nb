@@ -188,6 +188,10 @@ class PlutoSource:
             if not agc:
                 self.sdr.rx_hardwaregain_chan0 = float(gain_db)
             self.sdr.rx_buffer_size = self.n
+            try:                                    # the Pluto powers up with its TX LO at 2.4 GHz: park the output at maximum attenuation
+                self.sdr.tx_hardwaregain_chan0 = -89.75
+            except Exception:
+                pass
         except Exception as e:                      # libiio raises a variety of errors for a missing device
             raise OSError(f"cannot open the Pluto at {uri}: {e}") from e
 

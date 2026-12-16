@@ -7,6 +7,7 @@ import numpy as np
 
 from .demod import Demodulator, AUDIO_RATE
 from .lock import BeaconTracker, ACQUIRING
+from .monitor import Monitor, spectrum_power
 from .plan import Config, PRESETS
 
 SPAN_HZ = 300_000.0          # half-width of the spectrum shown around the centre
@@ -20,6 +21,9 @@ class Engine:
         self.manual_offset_hz = 0.0
         self.span_hz = SPAN_HZ
         self.tracker = self._new_tracker()
+        self.monitor = Monitor(self.cfg)
+        self.tx = None
+        self.tx_limits = None
         self.demod = Demodulator(self.cfg.sample_rate)
         self.tune_hz = 10_489_650_000.0
         self.mode = "usb"
@@ -44,15 +48,35 @@ class Engine:
         self.tracker = self._new_tracker()
         self.tune_hz = self.cfg.center_hz - 100e3 if abs(self.tune_hz - self.cfg.center_hz) > 1e6 else self.tune_hz
         self._spec_avg = None
+        self.monitor.reset()
         self.error = ""
+        self._make_tx(source)
         self.stop_flag.clear()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
+
+    def _make_tx(self, source):
+        """A transmitter exists only for a source that has a transmit path on the same device (the ADALM-Pluto)."""
+        from .tx import PlutoTx, TxLimits
+        self.tx = None
+        if getattr(source, "sdr", None) is not None and hasattr(source.sdr, "tx"):
+            try:
+                self.tx = PlutoTx(self.cfg, source.sdr, self._lock_info, self.tx_limits or TxLimits())
+                self.tx.start()
+            except ValueError as e:
+                self.error = f"transmitter not available: {e}"
+
+    def _lock_info(self):
+        st = self.tracker.status
+        return {"state": st.state, "scale_ppm": st.scale_ppm, "beacons": len(self.cfg.beacons) if self.lock_enabled else 0}
 
     def stop(self):
         self.stop_flag.set()
         if self.thread:
             self.thread.join(timeout=5)
+        if self.tx:
+            self.tx.close()
+            self.tx = None
         if self.source:
             self.source.close()
         self.source = self.thread = None
@@ -105,6 +129,8 @@ class Engine:
                     b = self.cfg.baseband(self.tune_hz)
                     self.demod.tune(b, self.tracker.residual_at(b))
                     audio = self.demod.process(z) if len(z) else np.zeros(0, dtype=np.float32)
+                if self.tx:
+                    self.tx.feed_rx(z)
                 self._spectrum(z)
                 pcm = (audio * 32767).astype(np.int16).tobytes()
                 for q in list(self.audio_subs):
@@ -128,15 +154,12 @@ class Engine:
             return
         self._spec_t = now
         seg = self._spec_buf[-NFFT * 4:]
-        w = np.hanning(NFFT).astype(np.float32)
-        acc = np.zeros(NFFT, dtype=np.float64)
-        for k in range(4):
-            acc += np.abs(np.fft.fft(seg[k * NFFT:(k + 1) * NFFT] * w)) ** 2 if len(seg) >= (k + 1) * NFFT else 0
-        p = np.fft.fftshift(acc)
+        p = spectrum_power(seg, NFFT, 4)
         df = self.cfg.sample_rate / NFFT
         span = min(self.span_hz, self.cfg.sample_rate / 2 - 50e3)
         lo = int(NFFT / 2 - span / df)
         hi = int(NFFT / 2 + span / df)
+        self.monitor.update(p[lo:hi], df, span, now, self.tx.own_downlink_hz() if self.tx else None)
         db = 10 * np.log10(p[lo:hi] / np.median(p) + 1e-12)
         npts = 1200
         edges = np.linspace(0, len(db), npts + 1).astype(int)
@@ -164,5 +187,6 @@ class Engine:
             "manual_offset_hz": self.manual_offset_hz, "presets": PRESETS, "lnb_lo_hz": c.lnb_lo_hz, "tuner_hz": c.tuner_hz,
             "beacons": [{"name": b.name, "freq_hz": b.freq_hz, "kind": b.kind} for b in c.beacons],
             "spectrum": None if self.spectrum_db is None else [round(float(v), 1) for v in self.spectrum_db],
+            "monitor": self.monitor.snapshot(), "tx": self.tx.state() if self.tx else None,
             "audio_rate": AUDIO_RATE,
         }

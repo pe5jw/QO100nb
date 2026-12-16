@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qo100nb"
-version = "0.1.0"
+version = "0.2.0"
 description = "QO-100 narrowband transceiver tools: RTL-SDR receiver locked on the beacons, drift-compensated"
 requires-python = ">=3.10"
 dependencies = ["numpy", "scipy", "Flask"]

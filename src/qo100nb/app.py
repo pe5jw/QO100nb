@@ -9,6 +9,7 @@ from flask import Flask, Response, jsonify, request
 from .engine import Engine
 from .plan import Config, apply_band
 from .source import HackrfSource, PacedSim, PlutoSource, RtlTcpSource
+from .tx import TxLimits
 
 app = Flask(__name__)
 cfg = Config()
@@ -84,6 +85,63 @@ def source():
     return jsonify(ok=True)
 
 
+# -- transmitter ---------------------------------------------------------------------------------------------------------
+# A transmitter behind a web page needs more than the UI: loopback only (unless allowed on the command line), a Host header that is
+# loopback (against DNS rebinding) and a custom header (a web page on another site cannot send it without a CORS pre-flight, which is refused).
+def _tx_guard():
+    if engine.tx is None:
+        return jsonify(error="no transmitter: only the ADALM-Pluto source has one"), 409
+    remote_ok = app.config.get("ALLOW_REMOTE_TX", False)
+    host = request.host.rsplit(":", 1)[0].strip("[]")
+    if not remote_ok and (request.remote_addr not in ("127.0.0.1", "::1") or host not in ("127.0.0.1", "localhost", "::1")):
+        return jsonify(error="transmitter control only from this computer (see --allow-remote-tx)"), 403
+    if request.headers.get("X-QO100") != "1":
+        return jsonify(error="missing X-QO100 header"), 403
+    return None
+
+
+def _tx_call(fn):
+    try:
+        fn()
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except PermissionError as e:
+        return jsonify(error=str(e)), 403
+    except OSError as e:
+        return jsonify(error=str(e)), 502
+    return jsonify(ok=True, tx=engine.tx.state() if engine.tx else None)
+
+
+@app.post("/api/tx/arm")
+def tx_arm():
+    return _tx_guard() or _tx_call(lambda: engine.tx.arm(bool(request.get_json(force=True).get("on"))))
+
+
+@app.post("/api/tx/config")
+def tx_config():
+    g = _tx_guard()
+    if g:
+        return g
+    d = request.get_json(force=True)
+    return _tx_call(lambda: engine.tx.configure(dial_hz=float(d["dial_mhz"]) * 1e6 if d.get("dial_mhz") is not None else None, mode=d.get("mode"),
+                                                gain_db=float(d["gain_db"]) if d.get("gain_db") is not None else None,
+                                                mic_gain=float(d["mic_gain"]) if d.get("mic_gain") is not None else None))
+
+
+@app.post("/api/tx/ptt")
+def tx_ptt():
+    return _tx_guard() or _tx_call(lambda: engine.tx.key(bool(request.get_json(force=True).get("on"))))
+
+
+@app.post("/api/tx/audio")
+def tx_audio():
+    g = _tx_guard()
+    if g:
+        return g
+    engine.tx.push_audio(request.get_data())
+    return ("", 204)
+
+
 @app.get("/audio.wav")
 def audio():
     q = engine.subscribe()
@@ -102,7 +160,9 @@ def audio():
     return Response(gen(), mimetype="audio/wav", headers={"Cache-Control": "no-store"})
 
 
-def main(host="127.0.0.1", port=8100, open_browser=True, start_sim=False):
+def main(host="127.0.0.1", port=8100, open_browser=True, start_sim=False, tx_limits=None, allow_remote_tx=False):
+    engine.tx_limits = tx_limits
+    app.config["ALLOW_REMOTE_TX"] = bool(allow_remote_tx)
     if start_sim:
         engine.start(PacedSim(cfg), "simulator")
     if open_browser:

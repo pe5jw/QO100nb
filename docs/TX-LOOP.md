@@ -1,4 +1,7 @@
-# Transmit side: closed loop on the beacons (design, not built)
+# Transmit side: closed loop on the beacons
+
+> **Built for the ADALM-Pluto** in `src/qo100nb/tx.py` (feed-forward from the sample-clock estimate, slow trim from the own tune tone, safety limits), on simulator and
+> mocks only. This page is the design; the ESP32-S3 and HackRF variants below are still not built.
 
 Goal: an ESP32-S3 uplink (esp32-sdr-trx: SSB/FM/RTTY, polar modulation, 2320 to 2450 MHz) whose frequency stays right on the QO-100 NB uplink
 (2400.000 to 2400.500 MHz) without touching a dial.
