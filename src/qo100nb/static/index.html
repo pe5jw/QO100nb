@@ -38,7 +38,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 0}dt{co
     <div class="row"><button id="relock">Search again</button></div>
   </div>
   <div class="card" style="margin-top:12px"><b>Source</b>
-    <div class="row"><select id="stype"><option value="sim">Simulator</option><option value="rtl_tcp">rtl_tcp (RTL-SDR)</option><option value="hackrf">HackRF</option></select></div>
+    <div class="row"><select id="stype"><option value="sim">Simulator</option><option value="rtl_tcp">rtl_tcp (RTL-SDR)</option><option value="hackrf">HackRF</option><option value="pluto">ADALM-Pluto</option></select></div>
     <div class="row"><input id="host" value="127.0.0.1" size="12"><span class="dim">host</span><input id="port" value="1234" size="5"><span class="dim">port</span></div>
     <div class="row"><input id="lo" value="9750" size="7" title="LNB oscillator, MHz"><span class="dim">MHz LNB LO</span><input id="gain" value="" size="4" placeholder="auto"><span class="dim">dB gain</span></div>
     <div class="row"><input id="lna" value="24" size="3"><span class="dim">LNA</span><input id="vga" value="20" size="3"><span class="dim">VGA</span><label class="dim"><input type="checkbox" id="amp"> amp</label><span class="dim">(HackRF)</span></div>
@@ -57,7 +57,7 @@ function x2f(x){const r=spec.getBoundingClientRect();return S.center_hz-S.span_h
 spec.addEventListener('click',e=>{if(!S)return;const f=Math.round(x2f(e.clientX)/10)*10;post('/api/tune',{freq_hz:f})});
 $('mode').onchange=()=>post('/api/tune',{mode:$('mode').value});
 $('relock').onclick=()=>post('/api/relock',{});
-$('go').onclick=()=>post('/api/source',{type:$('stype').value,host:$('host').value,port:+$('port').value,lnb_lo_mhz:+$('lo').value,gain:$('gain').value===''?null:+$('gain').value,lna:+$('lna').value,vga:+$('vga').value,amp:$('amp').checked});
+$('go').onclick=()=>post('/api/source',{type:$('stype').value,host:$('host').value,uri:$('stype').value==='pluto'?'ip:'+($('host').value==='127.0.0.1'?'192.168.2.1':$('host').value):undefined,port:+$('port').value,lnb_lo_mhz:+$('lo').value,gain:$('gain').value===''?null:+$('gain').value,lna:+$('lna').value,vga:+$('vga').value,amp:$('amp').checked});
 $('audio').onclick=()=>{if(audio){audio.pause();audio=null;$('audio').textContent='Audio on';return}audio=new Audio('/audio.wav?'+Date.now());audio.play();$('audio').textContent='Audio off'};
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return r.json()}
 function drawSpec(){const c=spec,g=c.getContext('2d'),W=c.width,H=c.height;g.clearRect(0,0,W,H);if(!S||!S.spectrum)return;

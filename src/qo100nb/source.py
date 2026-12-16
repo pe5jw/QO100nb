@@ -163,3 +163,40 @@ class HackrfSource:
                 self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+
+
+class PlutoSource:
+    """ADALM-Pluto (AD9363) receive through pyadi-iio / libiio (`pip install pyadi-iio`; on Windows also the libiio package and the Pluto driver).
+
+    The tuner is set to the IF of the downlink centre (about 739.75 MHz, inside the Pluto's 325 MHz and up range). 2.4 MS/s is above the 2.083 MS/s
+    where the AD9363 needs no extra decimation filter set-up. The Pluto's 25 ppm crystal is removed by the beacon lock. The same crystal also drives
+    its transmitter, which the later TX step uses. `uri` is `ip:192.168.2.1` (USB network) or `usb:` style."""
+
+    def __init__(self, cfg: Config, uri="ip:192.168.2.1", gain_db=30.0, agc=False, chunk_s=0.1):
+        try:
+            import adi
+        except ImportError as e:
+            raise OSError("pyadi-iio is not installed (pip install pyadi-iio)") from e
+        self.cfg = cfg
+        self.n = int(chunk_s * cfg.sample_rate)
+        try:
+            self.sdr = adi.Pluto(uri=uri)
+            self.sdr.sample_rate = int(cfg.sample_rate)
+            self.sdr.rx_lo = int(round(cfg.tuner_hz))
+            self.sdr.rx_rf_bandwidth = int(min(cfg.sample_rate, 2_000_000))
+            self.sdr.gain_control_mode_chan0 = "slow_attack" if agc else "manual"
+            if not agc:
+                self.sdr.rx_hardwaregain_chan0 = float(gain_db)
+            self.sdr.rx_buffer_size = self.n
+        except Exception as e:                      # libiio raises a variety of errors for a missing device
+            raise OSError(f"cannot open the Pluto at {uri}: {e}") from e
+
+    def read(self):
+        x = np.asarray(self.sdr.rx(), dtype=np.complex64) / 2048.0       # 12-bit samples
+        return x
+
+    def close(self):
+        try:
+            self.sdr.rx_destroy_buffer()
+        except Exception:
+            pass

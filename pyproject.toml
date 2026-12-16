@@ -10,6 +10,9 @@ requires-python = ">=3.10"
 dependencies = ["numpy", "scipy", "Flask"]
 license = { text = "0BSD" }
 
+[project.optional-dependencies]
+pluto = ["pyadi-iio"]
+
 [project.scripts]
 qo100nb = "qo100nb.__main__:main"
 

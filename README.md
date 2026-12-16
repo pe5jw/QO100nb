@@ -47,6 +47,7 @@ stronger than assumed. Treat them as a design check, not a performance claim.
 |---|---|---|
 | RTL-SDR | via `rtl_tcp` | tested against a mock server only |
 | HackRF One | via `hackrf_transfer` (HackRF release or PothosSDR, on the PATH) | tested against a mock tool only; set LNA/VGA in the console, amp off |
+| ADALM-Pluto | via `pyadi-iio` (`pip install -e .[pluto]`, plus libiio and the Pluto driver on Windows); host field = its address, default 192.168.2.1 | tested against a mock module only |
 | MiniTiouner (Express) | not possible as an IQ source | see below |
 
 The MiniTiouner is a DVB-S/S2 receiver: it hands over a demodulated transport stream, not IQ samples, so the beacon lock and an SSB demodulator
