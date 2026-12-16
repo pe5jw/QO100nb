@@ -47,3 +47,24 @@ class Config:
     def baseband(self, rf_hz: float) -> float:
         """Nominal baseband frequency of a downlink frequency, with a perfect LNB and tuner."""
         return rf_hz - self.center_hz
+
+
+# Band presets for the console. lnb_lo_mhz 0 means no converter: the SDR tunes the band directly (HackRF, Pluto, ...).
+# Beacons: up to two; kind "cw" (a carrier) or "bpsk" (suppressed carrier). With none, the lock is off and a manual offset can be set.
+PRESETS = {
+    "qo100-nb": {"label": "QO-100 NB downlink (LNB)", "center_mhz": 10489.750, "lnb_lo_mhz": 9750.0, "span_khz": 300,
+                 "beacons": [{"name": "lower CW", "mhz": 10489.550, "kind": "cw"}, {"name": "upper BPSK", "mhz": 10489.800, "kind": "bpsk"}]},
+    "13cm": {"label": "13 cm direct (no converter, no beacon)", "center_mhz": 2400.250, "lnb_lo_mhz": 0.0, "span_khz": 300, "beacons": []},
+    "custom": {"label": "Custom", "center_mhz": 144.400, "lnb_lo_mhz": 0.0, "span_khz": 300, "beacons": []},
+}
+
+
+def apply_band(cfg: Config, center_mhz: float, lnb_lo_mhz: float, beacons: list) -> None:
+    """Change the band of an existing Config in place (the same object is shared by the engine and the web app)."""
+    cfg.center_hz = float(center_mhz) * 1e6
+    cfg.lnb_lo_hz = float(lnb_lo_mhz) * 1e6
+    out = []
+    for b in beacons[:2]:
+        if b.get("mhz"):
+            out.append(Beacon(b.get("name") or f"beacon {len(out) + 1}", float(b["mhz"]) * 1e6, b.get("kind") if b.get("kind") in ("cw", "bpsk") else "cw"))
+    cfg.beacons = tuple(out)

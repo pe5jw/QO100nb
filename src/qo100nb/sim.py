@@ -28,10 +28,11 @@ class SimSource:
         self.sigma = a * np.sqrt(self.fs / (100.0 * 10 ** (beacon_snr_db / 10.0)))
         sc = 1 + ppm * 1e-6                  # sample-clock scale error: a signal at baseband b appears at b * sc
         self.sc = sc
-        self.cw_b = self.cfg.baseband(self.cfg.beacons[0].freq_hz) * sc
-        self.bpsk_b = self.cfg.baseband(self.cfg.beacons[1].freq_hz) * sc
-        self.usb_b = self.cfg.baseband(10_489_700_000.0) * sc
-        self.carrier_b = self.cfg.baseband(10_489_650_000.0) * sc
+        bc = self.cfg.beacons
+        self.cw_b = self.cfg.baseband(bc[0].freq_hz) * sc if len(bc) > 0 else None
+        self.bpsk_b = self.cfg.baseband(bc[1].freq_hz) * sc if len(bc) > 1 else None
+        self.usb_b = -50e3 * sc                 # test signals are placed relative to the centre, so any band works
+        self.carrier_b = -100e3 * sc
         self.bits = self.rng.choice([-1.0, 1.0], size=100000)
         self.audio_tones = np.array([500.0, 1100.0, 1700.0, 2300.0])
 
@@ -52,12 +53,14 @@ class SimSource:
         t = (n0 + np.arange(N)) / self.fs
         x = np.zeros(N, dtype=np.complex64)
         # CW beacon: keyed 0.45 s on, 0.15 s off
-        key = ((t % 0.6) < 0.45).astype(np.float32)
-        x += key * self._tone(self.cw_b, n0)
+        if self.cw_b is not None:
+            key = ((t % 0.6) < 0.45).astype(np.float32)
+            x += key * self._tone(self.cw_b, n0)
         # BPSK beacon, 400 Bd, smoothed
-        bit_idx = (np.floor(t * 400).astype(int)) % len(self.bits)
-        sym = np.convolve(self.bits[bit_idx], np.ones(1200) / 1200, mode="same").astype(np.float32)
-        x += 0.7 * sym * self._tone(self.bpsk_b, n0)
+        if self.bpsk_b is not None:
+            bit_idx = (np.floor(t * 400).astype(int)) % len(self.bits)
+            sym = np.convolve(self.bits[bit_idx], np.ones(1200) / 1200, mode="same").astype(np.float32)
+            x += 0.7 * sym * self._tone(self.bpsk_b, n0)
         # USB voice-like tones
         env = (0.5 * (1 + np.sin(2 * np.pi * 3.7 * t))).astype(np.float32)
         for k, fa in enumerate(self.audio_tones):
@@ -76,7 +79,8 @@ class SimSource:
 
     def true_offset_at(self, t):
         """The offset the tracker should converge to: the offset at the centre of the two beacons (stream offset + scale term there)."""
-        mid = 0.5 * (self.cfg.baseband(self.cfg.beacons[0].freq_hz) + self.cfg.baseband(self.cfg.beacons[1].freq_hz))
+        bs = [self.cfg.baseband(b.freq_hz) for b in self.cfg.beacons[:2]]
+        mid = float(np.mean(bs)) if bs else 0.0
         return self._true_offset_raw(t) + self.ppm * 1e-6 * mid
 
     def _true_offset_raw(self, t):

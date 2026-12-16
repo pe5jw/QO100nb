@@ -1,4 +1,4 @@
-"""Beacon lock: keeps the QO-100 beacons at their nominal place in the IQ stream.
+"""Beacon lock: keeps the beacons (QO-100 by default, any band by configuration) at their nominal place in the IQ stream.
 
 Everything between the satellite's own oscillator and the samples drifts: the LNB's oscillator (cheap ones: hundreds of kHz off and
 tens of Hz per second while they warm up), the RTL-SDR's crystal (a ppm of error is about 740 Hz at the IF) and the satellite. The two
@@ -10,6 +10,8 @@ beacons are transmitted from the same place as the transponder, so they carry al
                NCO, so the corrected stream has the beacons where the frequency plan says they are;
   3. HOLDOVER  coasts when the beacons cannot be measured (keyed CW, fades), then goes back to ACQUIRE if they stay away.
 
+The lock works with two beacons (best: gives the scale error too), with one (a window of +-`single_range_hz` around its nominal place is searched) or with none
+(direct reception, e.g. 13 cm without LNB). It can be switched off: the stream is then only shifted by a fixed `manual_offset_hz` (state OFF).
 `feed()` returns the corrected samples. A signal at downlink frequency f is then at `cfg.baseband(f)` in the corrected stream, apart from
 a small linear term (`scale_ppm`, the two-beacon estimate of the sample clock error) that `residual_at()` gives.
 """
@@ -24,7 +26,7 @@ from scipy import signal
 from .dsp import Nco, DecimStage, parabolic_peak
 from .plan import Config
 
-ACQUIRING, TRACKING, LOCKED, HOLDOVER = "ACQUIRING", "TRACKING", "LOCKED", "HOLDOVER"
+ACQUIRING, TRACKING, LOCKED, HOLDOVER, OFF = "ACQUIRING", "TRACKING", "LOCKED", "HOLDOVER", "OFF"
 
 
 class _Channel:
@@ -104,7 +106,7 @@ class Status:
 
 class BeaconTracker:
     def __init__(self, cfg: Config = None, block_s=0.5, alpha=0.4, beta=0.2, min_snr_db=14.0, search_hz=1500.0,
-                 acquire_s=1.5, lost_s=45.0):
+                 acquire_s=1.5, lost_s=45.0, enabled=True, manual_offset_hz=0.0, single_range_hz=100e3):
         self.cfg = cfg or Config()
         self.fs = self.cfg.sample_rate
         self.block = int(round(block_s * self.fs / 48.0)) * 48            # multiple of the tiled mixer periods
@@ -114,8 +116,11 @@ class BeaconTracker:
         self.acquire_n = int(acquire_s * self.fs)
         self.lost_s = lost_s
         self.nco = Nco(self.fs)
-        self.chan = {b.name: _Channel(self.cfg, b) for b in self.cfg.beacons}
-        self.status = Status()
+        self.chan = {b.name: _Channel(self.cfg, b) for b in self.cfg.beacons[:2]}
+        self.enabled = bool(enabled) and len(self.chan) > 0
+        self.manual_offset = float(manual_offset_hz)
+        self.single_range = single_range_hz
+        self.status = Status(state=ACQUIRING if self.enabled else OFF)
         self.history = deque(maxlen=7200)                  # (t, offset_hz) per update
         self.t_samples = 0
         self._buf = np.zeros(0, dtype=np.complex64)         # corrected samples waiting for the next measurement
@@ -132,8 +137,33 @@ class BeaconTracker:
         bs = [c.b for c in self.chan.values()]
         return self.status.scale_ppm * 1e-6 * (baseband_hz - float(np.mean(bs)))
 
+    def set_enabled(self, enabled: bool):
+        """Beacon lock on or off. Switching on searches again (the drift while it was off can be larger than the tracking range)."""
+        enabled = bool(enabled) and len(self.chan) > 0
+        if enabled == self.enabled:
+            return
+        self.enabled = enabled
+        self._raw, self._raw_n = [], 0
+        self._buf = np.zeros(0, dtype=np.complex64)
+        for c in self.chan.values():
+            c.carry = np.zeros(0, dtype=np.complex64)
+        self.rate = 0.0
+        self.status.state = ACQUIRING if enabled else OFF
+        self.status.note = ""
+        self.status.resid_hz, self.status.snr_db = {}, {}
+
+    def set_manual_offset(self, hz: float):
+        self.manual_offset = float(hz)
+
     def feed(self, x):
         x = np.asarray(x, dtype=np.complex64)
+        if not self.enabled:
+            self.offset, self.rate = self.manual_offset, 0.0
+            self.t_samples += len(x)
+            st = self.status
+            st.state, st.t, st.offset_hz, st.rate_hz_s, st.scale_ppm = OFF, self.t_samples / self.fs, self.offset, 0.0, 0.0
+            st.note = "no beacons configured" if not self.chan else "beacon lock is off"
+            return self.nco.mix(x, -self.offset) if self.offset else x
         if self.status.state == ACQUIRING:
             self._raw.append(x)
             self._raw_n += len(x)
@@ -170,6 +200,8 @@ class BeaconTracker:
         p = np.fft.fftshift(p)
         p_db = 10 * np.log10(p / np.median(p) + 1e-12)
         names = list(self.chan)
+        if len(names) == 1:
+            return self._acquire_single(p_db, df, nper, names[0])
         z = []
         for name in names:
             kind = self.chan[name].beacon.kind
@@ -188,6 +220,20 @@ class BeaconTracker:
         if score[k] < 6.0:
             return None
         return float(d_bins[k] * df)
+
+    def _acquire_single(self, p_db, df, nper, name):
+        """One beacon only: the strongest line (or lobe) within +-single_range_hz of its nominal place."""
+        ch = self.chan[name]
+        w = 3 if ch.beacon.kind == "cw" else max(3, int(700.0 / df))
+        p = 10 ** (p_db / 10.0)
+        sm = 10 * np.log10(np.convolve(p, np.ones(w) / w, mode="same") / np.median(p) + 1e-12)
+        lo = int(round((ch.b - self.single_range) / df)) + nper // 2
+        hi = int(round((ch.b + self.single_range) / df)) + nper // 2
+        lo, hi = max(lo, int(40e3 / df)), min(hi, nper - int(40e3 / df))
+        if hi <= lo:
+            return None
+        k = lo + int(np.argmax(sm[lo:hi]))
+        return float((k - nper // 2) * df - ch.b) if sm[k] >= 8.0 else None
 
     # -- tracking ------------------------------------------------------------------------------------------------------------
     def _track(self, x):

@@ -14,7 +14,7 @@ canvas{width:100%;display:block;background:#0a0d11;border-radius:4px}
 button,select,input{background:#222934;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit}
 button{cursor:pointer}button:hover{border-color:var(--acc)}
 .badge{padding:2px 10px;border-radius:99px;font-weight:600;font-size:12px}
-.LOCKED{background:#12392a;color:var(--ok)}.TRACKING{background:#3a3010;color:var(--warn)}.HOLDOVER{background:#3a3010;color:var(--warn)}.ACQUIRING{background:#3a1a1a;color:var(--bad)}
+.LOCKED{background:#12392a;color:var(--ok)}.TRACKING{background:#3a3010;color:var(--warn)}.HOLDOVER{background:#3a3010;color:var(--warn)}.ACQUIRING{background:#3a1a1a;color:var(--bad)}.OFF{background:#262c36;color:var(--dim)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 0}dt{color:var(--dim)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .freq{font-size:26px;font-variant-numeric:tabular-nums;letter-spacing:.5px}
 </style></head><body>
@@ -33,14 +33,24 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 0}dt{co
 <div>
   <div class="card"><b>Beacon lock</b>
     <dl><dt>Offset (LNB + tuner)</dt><dd id="off">-</dd><dt>Drift</dt><dd id="rate">-</dd><dt>Sample-clock scale</dt><dd id="scale">-</dd>
-    <dt>Residual (rms)</dt><dd id="rms">-</dd><dt id="b1n">CW beacon</dt><dd id="b1">-</dd><dt id="b2n">BPSK beacon</dt><dd id="b2">-</dd><dt>CPU</dt><dd id="cpu">-</dd></dl>
+    <dt>Residual (rms)</dt><dd id="rms">-</dd><dt id="b1n">CW beacon</dt><dd id="sb1">-</dd><dt id="b2n">BPSK beacon</dt><dd id="sb2">-</dd><dt>CPU</dt><dd id="cpu">-</dd></dl>
     <canvas id="hist" height="110" style="margin-top:8px"></canvas>
-    <div class="row"><button id="relock">Search again</button></div>
+    <div class="row"><button id="lockbtn">Lock: on</button><button id="relock">Search again</button></div>
+    <div class="row"><input id="moff" value="0" size="8"><span class="dim">Hz fixed offset (used when the lock is off)</span></div>
+  </div>
+  <div class="card" style="margin-top:12px"><b>Band</b>
+    <div class="row"><select id="preset"></select></div>
+    <div class="row"><input id="cen" value="10489.750" size="10"><span class="dim">MHz centre</span></div>
+    <div class="row"><input id="lo" value="9750" size="8"><span class="dim">MHz LNB LO (0 = none, direct)</span></div>
+    <div class="row"><input id="b1" size="10" placeholder="beacon 1 MHz"><select id="k1"><option>cw</option><option>bpsk</option></select></div>
+    <div class="row"><input id="b2" size="10" placeholder="beacon 2 MHz"><select id="k2"><option>cw</option><option>bpsk</option></select></div>
+    <div class="row"><input id="span" value="300" size="5"><span class="dim">kHz span each side</span></div>
+    <div class="dim">Applied when you press Start.</div>
   </div>
   <div class="card" style="margin-top:12px"><b>Source</b>
     <div class="row"><select id="stype"><option value="sim">Simulator</option><option value="rtl_tcp">rtl_tcp (RTL-SDR)</option><option value="hackrf">HackRF</option><option value="pluto">ADALM-Pluto</option></select></div>
     <div class="row"><input id="host" value="127.0.0.1" size="12"><span class="dim">host</span><input id="port" value="1234" size="5"><span class="dim">port</span></div>
-    <div class="row"><input id="lo" value="9750" size="7" title="LNB oscillator, MHz"><span class="dim">MHz LNB LO</span><input id="gain" value="" size="4" placeholder="auto"><span class="dim">dB gain</span></div>
+    <div class="row"><input id="gain" value="" size="4" placeholder="auto"><span class="dim">dB gain</span></div>
     <div class="row"><input id="lna" value="24" size="3"><span class="dim">LNA</span><input id="vga" value="20" size="3"><span class="dim">VGA</span><label class="dim"><input type="checkbox" id="amp"> amp</label><span class="dim">(HackRF)</span></div>
     <div class="row"><button id="go">Start</button></div>
     <div class="dim" id="err" style="color:var(--bad);margin-top:6px"></div>
@@ -52,12 +62,21 @@ const spec=$('spec'),wf=$('wf'),hist=$('hist');
 function size(){for(const c of [spec,wf,hist]){c.width=c.clientWidth*devicePixelRatio;c.height=parseInt(c.getAttribute('height'))*devicePixelRatio;c.style.height=c.getAttribute('height')+'px'}}
 size();addEventListener('resize',()=>{size()});
 function col(v){const t=Math.max(0,Math.min(1,(v-4)/30));const h=240-240*t,l=8+50*Math.min(1,t*1.4);return`hsl(${h},90%,${l}%)`}
-function fmt(f){const s=Math.round(f).toString().padStart(11,'0');return s.slice(0,5)+'.'+s.slice(5,8)+'.'+s.slice(8)}
+function fmt(f){const m=(f/1e6).toFixed(6).split('.');return m[0]+'.'+m[1].slice(0,3)+'.'+m[1].slice(3)}
 function x2f(x){const r=spec.getBoundingClientRect();return S.center_hz-S.span_hz+(x-r.left)/r.width*2*S.span_hz}
 spec.addEventListener('click',e=>{if(!S)return;const f=Math.round(x2f(e.clientX)/10)*10;post('/api/tune',{freq_hz:f})});
 $('mode').onchange=()=>post('/api/tune',{mode:$('mode').value});
 $('relock').onclick=()=>post('/api/relock',{});
-$('go').onclick=()=>post('/api/source',{type:$('stype').value,host:$('host').value,uri:$('stype').value==='pluto'?'ip:'+($('host').value==='127.0.0.1'?'192.168.2.1':$('host').value):undefined,port:+$('port').value,lnb_lo_mhz:+$('lo').value,gain:$('gain').value===''?null:+$('gain').value,lna:+$('lna').value,vga:+$('vga').value,amp:$('amp').checked});
+$('lockbtn').onclick=()=>post('/api/lock',{enabled:!(S&&S.lock_enabled),manual_offset_hz:+$('moff').value||0});
+$('moff').onchange=()=>post('/api/lock',{manual_offset_hz:+$('moff').value||0});
+let presetsDone=false;
+function fillPresets(){if(presetsDone||!S||!S.presets)return;presetsDone=true;const sel=$('preset');
+ for(const k in S.presets){const o=document.createElement('option');o.value=k;o.textContent=S.presets[k].label;sel.appendChild(o)}
+ sel.onchange=()=>applyPreset(sel.value);applyPreset(sel.value)}
+let curNames=[];
+function applyPreset(k){const p=S.presets[k];curNames=p.beacons.map(x=>x.name);$('cen').value=p.center_mhz;$('lo').value=p.lnb_lo_mhz;$('span').value=p.span_khz;
+ const b=p.beacons;$('b1').value=b[0]?b[0].mhz:'';$('k1').value=b[0]?b[0].kind:'cw';$('b2').value=b[1]?b[1].mhz:'';$('k2').value=b[1]?b[1].kind:'bpsk'}
+$('go').onclick=()=>post('/api/source',{type:$('stype').value,host:$('host').value,uri:$('stype').value==='pluto'?'ip:'+($('host').value==='127.0.0.1'?'192.168.2.1':$('host').value):undefined,port:+$('port').value,center_mhz:+$('cen').value,lnb_lo_mhz:+$('lo').value,span_khz:+$('span').value,beacons:[{name:curNames[0]||'beacon 1',mhz:+$('b1').value||0,kind:$('k1').value},{name:curNames[1]||'beacon 2',mhz:+$('b2').value||0,kind:$('k2').value}].filter(b=>b.mhz),gain:$('gain').value===''?null:+$('gain').value,lna:+$('lna').value,vga:+$('vga').value,amp:$('amp').checked});
 $('audio').onclick=()=>{if(audio){audio.pause();audio=null;$('audio').textContent='Audio on';return}audio=new Audio('/audio.wav?'+Date.now());audio.play();$('audio').textContent='Audio off'};
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return r.json()}
 function drawSpec(){const c=spec,g=c.getContext('2d'),W=c.width,H=c.height;g.clearRect(0,0,W,H);if(!S||!S.spectrum)return;
@@ -73,11 +92,11 @@ function drawHist(){const c=hist,g=c.getContext('2d'),W=c.width,H=c.height;g.cle
  const h=S.history,xs=h.map(p=>p[0]),ys=h.map(p=>p[1]);const x0=xs[0],x1=xs[xs.length-1],y0=Math.min(...ys),y1=Math.max(...ys,y0+10);
  g.strokeStyle='#3ecf8e';g.lineWidth=1.5*devicePixelRatio;g.beginPath();h.forEach((p,i)=>{const x=(p[0]-x0)/(x1-x0||1)*W,y=H-6-(p[1]-y0)/(y1-y0)*(H-12);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
  g.fillStyle='#8793a3';g.font=`${10*devicePixelRatio}px system-ui`;g.fillText('offset '+(y1/1e3).toFixed(2)+' kHz',4,11*devicePixelRatio);g.fillText((y0/1e3).toFixed(2)+' kHz',4,H-2)}
-function ui(){if(!S)return;const L=S.lock;$('badge').textContent=L.state;$('badge').className='badge '+L.state;$('note').textContent=L.note||'';
+function ui(){if(!S)return;fillPresets();$('lockbtn').textContent='Lock: '+(S.lock_enabled?'on':'off');const L=S.lock;$('badge').textContent=L.state;$('badge').className='badge '+L.state;$('note').textContent=L.note||'';
  $('freq').textContent=fmt(S.tune_hz);$('mode').value=S.mode;$('src').textContent=S.source+' · tuner '+(S.tuner_hz/1e6).toFixed(3)+' MHz';
  $('off').textContent=(L.offset_hz/1e3).toFixed(3)+' kHz';$('rate').textContent=L.rate_hz_s.toFixed(1)+' Hz/s';$('scale').textContent=L.scale_ppm.toFixed(1)+' ppm';
  $('rms').textContent=L.rms_resid_hz==null?'-':L.rms_resid_hz.toFixed(1)+' Hz';
- const n=S.beacons.map(b=>b.name);$('b1n').textContent=n[0];$('b2n').textContent=n[1];
- $('b1').textContent=(L.snr_db[n[0]]??'-')+' dB';$('b2').textContent=(L.snr_db[n[1]]??'-')+' dB';$('cpu').textContent=Math.round(S.cpu*100)+' %';$('err').textContent=S.error||''}
+ const n=S.beacons.map(b=>b.name);$('b1n').textContent=n[0]||'beacon 1';$('b2n').textContent=n[1]||'beacon 2';
+ $('sb1').textContent=n[0]?(L.snr_db[n[0]]??'-')+' dB':'-';$('sb2').textContent=n[1]?(L.snr_db[n[1]]??'-')+' dB':'-';$('cpu').textContent=Math.round(S.cpu*100)+' %';$('err').textContent=S.error||''}
 async function tick(){try{S=await (await fetch('/api/state')).json();ui();drawSpec();drawHist()}catch(e){}setTimeout(tick,250)}tick();
 </script></body></html>

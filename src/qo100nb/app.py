@@ -7,7 +7,7 @@ from importlib import resources
 from flask import Flask, Response, jsonify, request
 
 from .engine import Engine
-from .plan import Config
+from .plan import Config, apply_band
 from .source import HackrfSource, PacedSim, PlutoSource, RtlTcpSource
 
 app = Flask(__name__)
@@ -43,6 +43,13 @@ def tune():
     return jsonify(ok=True)
 
 
+@app.post("/api/lock")
+def lock():
+    d = request.get_json(force=True)
+    engine.set_lock(d.get("enabled"), d.get("manual_offset_hz"))
+    return jsonify(ok=True)
+
+
 @app.post("/api/relock")
 def relock():
     engine.relock()
@@ -53,7 +60,10 @@ def relock():
 def source():
     d = request.get_json(force=True)
     c = engine.cfg
-    if d.get("lnb_lo_mhz"):
+    if d.get("center_mhz"):
+        apply_band(c, d["center_mhz"], d.get("lnb_lo_mhz") or 0.0, d.get("beacons") or [])
+        engine.span_hz = float(d.get("span_khz") or 300) * 1e3
+    elif d.get("lnb_lo_mhz") is not None:
         c.lnb_lo_hz = float(d["lnb_lo_mhz"]) * 1e6
     try:
         if d.get("type") == "rtl_tcp":

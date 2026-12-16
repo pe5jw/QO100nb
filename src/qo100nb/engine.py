@@ -7,7 +7,7 @@ import numpy as np
 
 from .demod import Demodulator, AUDIO_RATE
 from .lock import BeaconTracker, ACQUIRING
-from .plan import Config
+from .plan import Config, PRESETS
 
 SPAN_HZ = 300_000.0          # half-width of the spectrum shown around the centre
 NFFT = 1 << 15
@@ -16,7 +16,10 @@ NFFT = 1 << 15
 class Engine:
     def __init__(self, cfg: Config = None):
         self.cfg = cfg or Config()
-        self.tracker = BeaconTracker(self.cfg)
+        self.lock_enabled = True
+        self.manual_offset_hz = 0.0
+        self.span_hz = SPAN_HZ
+        self.tracker = self._new_tracker()
         self.demod = Demodulator(self.cfg.sample_rate)
         self.tune_hz = 10_489_650_000.0
         self.mode = "usb"
@@ -38,7 +41,9 @@ class Engine:
     def start(self, source, name="source"):
         self.stop()
         self.source, self.source_name = source, name
-        self.tracker = BeaconTracker(self.cfg)
+        self.tracker = self._new_tracker()
+        self.tune_hz = self.cfg.center_hz - 100e3 if abs(self.tune_hz - self.cfg.center_hz) > 1e6 else self.tune_hz
+        self._spec_avg = None
         self.error = ""
         self.stop_flag.clear()
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -60,9 +65,22 @@ class Engine:
                 self.mode = mode
                 self.demod.set_mode(mode)
 
+    def _new_tracker(self):
+        return BeaconTracker(self.cfg, enabled=self.lock_enabled, manual_offset_hz=self.manual_offset_hz)
+
     def relock(self):
         with self.lock:
-            self.tracker = BeaconTracker(self.cfg)
+            self.tracker = self._new_tracker()
+
+    def set_lock(self, enabled=None, manual_offset_hz=None):
+        """Beacon lock on/off and the fixed offset (Hz) used while it is off or when there are no beacons."""
+        with self.lock:
+            if manual_offset_hz is not None:
+                self.manual_offset_hz = float(manual_offset_hz)
+                self.tracker.set_manual_offset(self.manual_offset_hz)
+            if enabled is not None:
+                self.lock_enabled = bool(enabled)
+                self.tracker.set_enabled(self.lock_enabled)
 
     def subscribe(self):
         q = queue.Queue(maxsize=100)
@@ -116,8 +134,9 @@ class Engine:
             acc += np.abs(np.fft.fft(seg[k * NFFT:(k + 1) * NFFT] * w)) ** 2 if len(seg) >= (k + 1) * NFFT else 0
         p = np.fft.fftshift(acc)
         df = self.cfg.sample_rate / NFFT
-        lo = int(NFFT / 2 - SPAN_HZ / df)
-        hi = int(NFFT / 2 + SPAN_HZ / df)
+        span = min(self.span_hz, self.cfg.sample_rate / 2 - 50e3)
+        lo = int(NFFT / 2 - span / df)
+        hi = int(NFFT / 2 + span / df)
         db = 10 * np.log10(p[lo:hi] / np.median(p) + 1e-12)
         npts = 1200
         edges = np.linspace(0, len(db), npts + 1).astype(int)
@@ -141,7 +160,8 @@ class Engine:
                      "note": st.note, "t": round(st.t, 1)},
             "history": [[round(t, 1), round(o, 1)] for t, o in hist],
             "tune_hz": self.tune_hz, "mode": self.mode,
-            "center_hz": c.center_hz, "span_hz": SPAN_HZ, "lnb_lo_hz": c.lnb_lo_hz, "tuner_hz": c.tuner_hz,
+            "center_hz": c.center_hz, "span_hz": min(self.span_hz, c.sample_rate / 2 - 50e3), "lock_enabled": self.lock_enabled,
+            "manual_offset_hz": self.manual_offset_hz, "presets": PRESETS, "lnb_lo_hz": c.lnb_lo_hz, "tuner_hz": c.tuner_hz,
             "beacons": [{"name": b.name, "freq_hz": b.freq_hz, "kind": b.kind} for b in c.beacons],
             "spectrum": None if self.spectrum_db is None else [round(float(v), 1) for v in self.spectrum_db],
             "audio_rate": AUDIO_RATE,

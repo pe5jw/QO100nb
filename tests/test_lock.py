@@ -77,3 +77,46 @@ def test_holdover_and_recovery():
     ts, est, _ = run(sim, trk, 15)
     assert trk.status.state == LOCKED
     assert abs(est[-1] - sim.true_offset_at(ts[-1])) < 5.0
+
+
+def _tone_hz(z, fs, search=(-200e3, 200e3)):
+    spec = np.abs(np.fft.fftshift(np.fft.fft(z[: 1 << 18] * np.hanning(1 << 18))))
+    f = np.fft.fftshift(np.fft.fftfreq(1 << 18, 1 / fs))
+    m = (f > search[0]) & (f < search[1])
+    return f[m][np.argmax(spec[m])]
+
+
+def test_no_beacons_is_a_plain_offset():
+    """13 cm direct: no beacons configured, lock is OFF and only the fixed offset is removed."""
+    from qo100nb.lock import OFF
+    cfg = Config(center_hz=2_400_250_000.0, lnb_lo_hz=0.0, beacons=())
+    sim = SimSource(cfg, offset_hz=3000.0, thermal_hz=0.0, walk_hz=0.0, ppm=0.0)
+    trk = BeaconTracker(cfg, manual_offset_hz=3000.0)
+    z = np.concatenate([trk.feed(sim.read()) for _ in range(3)])
+    assert trk.status.state == OFF and trk.status.note == "no beacons configured"
+    assert abs(_tone_hz(z, cfg.sample_rate) - (-100e3 + 1000.0)) < 20.0          # the test carrier+1 kHz tone, back on its nominal place
+
+
+def test_lock_off_and_on_again():
+    from qo100nb.lock import OFF
+    cfg = Config()
+    sim = SimSource(cfg, offset_hz=60e3, thermal_hz=0.0, walk_hz=0.0, ppm=0.0)
+    trk = BeaconTracker(cfg)
+    run(sim, trk, 20)
+    assert trk.status.state == LOCKED
+    trk.set_enabled(False)
+    run(sim, trk, 2)
+    assert trk.status.state == OFF
+    trk.set_enabled(True)
+    ts, est, _ = run(sim, trk, 20)
+    assert trk.status.state == LOCKED and abs(est[-1] - sim.true_offset_at(ts[-1])) < 3.0
+
+
+def test_single_beacon_lock():
+    base = Config()
+    cfg = Config(beacons=(base.beacons[0],))
+    sim = SimSource(cfg, offset_hz=40e3, thermal_hz=-800.0, walk_hz=0.2, ppm=0.0)
+    trk = BeaconTracker(cfg)
+    ts, est, _ = run(sim, trk, 40)
+    assert trk.status.state == LOCKED
+    assert abs(est[-1] - sim.true_offset_at(ts[-1])) < 4.0

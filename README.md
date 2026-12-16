@@ -35,6 +35,14 @@ LNB offset +150 kHz, thermal drift to -70 Hz/s, sample clock -18 ppm, CW beacon 
 These are simulator numbers: a real LNB has phase noise, a real RTL-SDR has IQ imbalance and spurs, and the real beacons are weaker or
 stronger than assumed. Treat them as a design check, not a performance claim.
 
+## Other bands, and the lock on/off
+
+The console is not tied to QO-100. The **Band** card has presets (QO-100 NB with LNB, 13 cm direct, custom) and fields for the centre frequency, the LNB oscillator
+(0 = no converter, the SDR tunes the band itself), up to two beacons (CW or BPSK) and the span shown. The lock works with two beacons, with one (it then
+searches +-100 kHz around its nominal place) or with none. **Lock on/off** freezes the correction: with the lock off, or with no beacons, only a fixed
+offset in Hz is removed (set it next to the button), for instance the known ppm error of a HackRF at 2.4 GHz. Switching the lock on searches again.
+Direct reception needs an SDR that tunes the band: RTL-SDR stops at about 1.7 GHz; HackRF and Pluto cover 13 cm.
+
 ## Hardware
 
 * RTL-SDR (R820T2; the IF of about 740 MHz is inside its range), an LNB with LO 9750 MHz (universal LNB, low band) powered through a bias tee or
