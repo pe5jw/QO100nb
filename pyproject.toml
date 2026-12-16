@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qo100nb"
+version = "0.1.0"
+description = "QO-100 narrowband transceiver tools: RTL-SDR receiver locked on the beacons, drift-compensated"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "Flask"]
+license = { text = "0BSD" }
+
+[project.scripts]
+qo100nb = "qo100nb.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+qo100nb = ["static/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
