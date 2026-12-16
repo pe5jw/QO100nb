@@ -72,7 +72,7 @@ $('moff').onchange=()=>post('/api/lock',{manual_offset_hz:+$('moff').value||0});
 let presetsDone=false;
 function fillPresets(){if(presetsDone||!S||!S.presets)return;presetsDone=true;const sel=$('preset');
  for(const k in S.presets){const o=document.createElement('option');o.value=k;o.textContent=S.presets[k].label;sel.appendChild(o)}
- sel.onchange=()=>applyPreset(sel.value);applyPreset(sel.value)}
+ sel.value='qo100-nb';sel.onchange=()=>applyPreset(sel.value);applyPreset(sel.value)}
 let curNames=[];
 function applyPreset(k){const p=S.presets[k];curNames=p.beacons.map(x=>x.name);$('cen').value=p.center_mhz;$('lo').value=p.lnb_lo_mhz;$('span').value=p.span_khz;
  const b=p.beacons;$('b1').value=b[0]?b[0].mhz:'';$('k1').value=b[0]?b[0].kind:'cw';$('b2').value=b[1]?b[1].mhz:'';$('k2').value=b[1]?b[1].kind:'bpsk'}
