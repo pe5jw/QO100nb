@@ -1,4 +1,4 @@
-# qo100-nb
+# QO100nb
 
 A QO-100 narrowband (NB) transceiver console: a receiver that locks on the satellite beacons, a band monitor, and an SSB transmitter for the
 ADALM-Pluto whose frequency is corrected from the same beacons. Think of C3CAST, but for the narrowband transponder.

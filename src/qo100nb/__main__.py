@@ -23,7 +23,7 @@ def locktest(args):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="qo100nb", description="QO-100 narrowband receiver with beacon lock")
+    p = argparse.ArgumentParser(prog="qo100nb", description="QO100nb: QO-100 narrowband transceiver console with beacon lock")
     sub = p.add_subparsers(dest="cmd")
     u = sub.add_parser("ui", help="start the web console (default)")
     u.add_argument("--port", type=int, default=8100)

@@ -1,4 +1,4 @@
-# Transmit side: closed loop on the beacons
+# QO100nb: transmit side, closed loop on the beacons
 
 > **Built for the ADALM-Pluto** in `src/qo100nb/tx.py` (feed-forward from the sample-clock estimate, slow trim from the own tune tone, safety limits), on simulator and
 > mocks only. This page is the design; the ESP32-S3 and HackRF variants below are still not built.
